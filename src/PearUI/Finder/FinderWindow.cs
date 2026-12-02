@@ -210,6 +210,7 @@ internal sealed class FinderWindow : Window
     private bool _maximized;
     private Rect _normalBounds;
     private readonly bool _lightsRight = SettingsStore.Current.WindowControlsPosition == "Right";
+    private readonly bool _rightToLeft = Loc.Current == "he";
 
     private bool InTrash => _path == TrashPath;
     private bool IsVirtual => _path == ThisPc || _path == TrashPath;   // not a real folder: no new folders, no paste, no watching
@@ -246,22 +247,25 @@ internal sealed class FinderWindow : Window
         PearLogo.ApplyWindowIcon(this);
 
         var root = new Grid();
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int sidebarColumn = _rightToLeft ? 1 : 0;
+        var sidebarWidth = new GridLength(204);
+        var contentWidth = new GridLength(1, GridUnitType.Star);
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = _rightToLeft ? contentWidth : sidebarWidth });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = _rightToLeft ? sidebarWidth : contentWidth });
 
         var sidebarHost = new Border { Child = BuildSidebar() };
-        Grid.SetColumn(sidebarHost, 0);
+        Grid.SetColumn(sidebarHost, sidebarColumn);
         root.Children.Add(sidebarHost);
 
         // The empty strip above the sidebar moves the window too (the toolbar is not the only place to grab it).
         var sidebarTop = new Border { Height = 46, VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent };
-        Grid.SetColumn(sidebarTop, 0);
+        Grid.SetColumn(sidebarTop, sidebarColumn);
         root.Children.Add(sidebarTop);
         AttachDrag(sidebarTop);
 
         // The file area has a nearly solid surface of its own so it stays easy to read; the sidebar is left see-through, like Finder's.
         _mainSurface.Child = BuildMain();
-        Grid.SetColumn(_mainSurface, 1);
+        Grid.SetColumn(_mainSurface, 1 - sidebarColumn);
         root.Children.Add(_mainSurface);
 
         // The red, yellow and green buttons, over the top of the window on whichever side Settings → General says.
@@ -377,6 +381,7 @@ internal sealed class FinderWindow : Window
     private UIElement BuildSidebar()
     {
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _sidebar, Margin = new Thickness(0, 46, 0, 0) };
+        if (_rightToLeft) scroll.FlowDirection = FlowDirection.RightToLeft;
         BuildSidebarRows();
         return scroll;
     }
@@ -427,7 +432,7 @@ internal sealed class FinderWindow : Window
 
     private void Row(string label, string path, string glyph, Action click = null)
     {
-        var icon = new TextBlock { Text = glyph, FontSize = 15, Width = 22, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(ThemeManager.Accent) };
+        var icon = new TextBlock { Text = glyph, FontSize = 15, Width = 22, FlowDirection = FlowDirection.LeftToRight, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(ThemeManager.Accent) };
         icon.SetResourceReference(TextBlock.FontFamilyProperty, "Font.Icons");
         var text = new TextBlock { Text = label, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var line = new StackPanel { Orientation = Orientation.Horizontal };
@@ -507,9 +512,10 @@ internal sealed class FinderWindow : Window
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });   // title
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // view, sort
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });   // search
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_lightsRight ? 92 : 8) });   // room for the buttons on the right
+        // Only reserve space in the toolbar when the caption buttons sit over the file area.
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_lightsRight && !_rightToLeft ? 92 : 8) });
 
-        var nav = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 6, 0) };
+        var nav = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(_rightToLeft && !_lightsRight ? 92 : 12, 0, 6, 0) };
         _backBtn = ToolButton("", "Back (Alt+Left)", GoBack);
         _forwardBtn = ToolButton("", "Forward (Alt+Right)", GoForward);
         nav.Children.Add(_backBtn);
@@ -539,14 +545,16 @@ internal sealed class FinderWindow : Window
 
         _search.Height = 26;
         _search.VerticalContentAlignment = VerticalAlignment.Center;
-        _search.Padding = new Thickness(6, 0, 6, 0);
+        var searchInset = new Thickness(8, 0, 8, 0);
+        _search.Padding = searchInset;
         _search.BorderThickness = new Thickness(0);
         _search.Background = Brushes.Transparent;
         _search.ToolTip = "Search (Ctrl+F)";
         _search.TextChanged += (_, _) => { _view?.Refresh(); UpdateCount(); };
-        var placeholder = new TextBlock { Text = "Search", FontSize = 12, Opacity = 0.5, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        var placeholder = new TextBlock { Text = "Search", FontSize = 12, Opacity = 0.5, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = searchInset };
         _search.TextChanged += (_, _) => placeholder.Visibility = string.IsNullOrEmpty(_search.Text) ? Visibility.Visible : Visibility.Collapsed;
         var searchGrid = new Grid();
+        if (_rightToLeft) searchGrid.FlowDirection = FlowDirection.RightToLeft;
         searchGrid.Children.Add(_search);
         searchGrid.Children.Add(placeholder);
         var searchBox = new Border { CornerRadius = new CornerRadius(6), Background = InkBrush(0.09), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Child = searchGrid, Tag = "search" };
