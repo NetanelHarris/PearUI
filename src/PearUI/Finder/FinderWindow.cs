@@ -189,7 +189,7 @@ internal sealed class FinderWindow : Window
     private readonly TextBox _search = new();
     private readonly StackPanel _sidebar = new();
     private readonly StackPanel _pathBar = new() { Orientation = Orientation.Horizontal };
-    private readonly TextBlock _countText = new() { FontSize = 11.5, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _countText = new() { FontSize = 11.5, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly TextBlock _titleText = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Grid _header = new() { Height = 26 };
     private readonly List<(Border Row, string Path, TextBlock Glyph)> _sidebarRows = new();
@@ -493,6 +493,7 @@ internal sealed class FinderWindow : Window
         main.Children.Add(_list);
 
         var bottom = new Grid { Margin = new Thickness(12, 0, 12, 0) };
+        if (_rightToLeft) bottom.FlowDirection = FlowDirection.RightToLeft;
         bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var pathScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _pathBar, VerticalAlignment = VerticalAlignment.Center };
@@ -621,7 +622,7 @@ internal sealed class FinderWindow : Window
         "</Canvas></Viewbox>";
 
     private static string Slot(int size, int glyph) =>
-        $"<Grid Width='{size + 8}' Height='{size + 8}'>" +
+        $"<Grid Width='{size + 8}' Height='{size + 8}' FlowDirection='LeftToRight'>" +
         $"<Image Source='{{Binding Icon}}' Width='{size}' Height='{size}' Stretch='Uniform' Visibility='{{Binding FileIconVisibility}}' RenderOptions.BitmapScalingMode='HighQuality'/>" +
         FolderArt(size) +
         $"<TextBlock Text='&#xEDA2;' FontFamily='{{DynamicResource Font.Icons}}' FontSize='{glyph}' Foreground='{{DynamicResource Brush.Accent}}' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='{{Binding DriveVisibility}}'/>" +
@@ -637,7 +638,7 @@ internal sealed class FinderWindow : Window
         // A drive (in This PC): a wide card, as in Windows, that is just its name, a bar of how full it is, and "x free of y".
         "<Border Width='236' Padding='14,10,14,12' CornerRadius='9' Background='#14808080' Visibility='{Binding DriveVisibility}'><StackPanel>" +
         "<TextBlock Text='{Binding Name}' FontSize='13' FontWeight='SemiBold' TextTrimming='CharacterEllipsis'/>" +
-        "<Grid Height='9' Margin='0,9,0,8'><Border CornerRadius='4.5' Background='#33808080'/>" +
+        "<Grid Height='9' Margin='0,9,0,8' FlowDirection='LeftToRight'><Border CornerRadius='4.5' Background='#33808080'/>" +
         "<Border CornerRadius='4.5' HorizontalAlignment='Left' Width='{Binding UsedWidthWide}' Background='{Binding UsedBrush}'/></Grid>" +
         "<TextBlock Text='{Binding UsageText}' FontSize='11.5' Opacity='0.65'/>" +
         "</StackPanel></Border>" +
@@ -713,6 +714,7 @@ internal sealed class FinderWindow : Window
     private void SetViewMode(bool icons)
     {
         _icons = icons;
+        _list.FlowDirection = _rightToLeft && icons ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         _list.ItemTemplate = icons ? IconTemplate() : RowTemplate();
         _list.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(icons ? typeof(WrapPanel) : typeof(VirtualizingStackPanel)));
         _header.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
@@ -985,7 +987,7 @@ internal sealed class FinderWindow : Window
         void Crumb(string text, string target, string glyph)
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal };
-            var g = new TextBlock { Text = glyph, FontSize = 12, Foreground = new SolidColorBrush(ThemeManager.Accent), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            var g = new TextBlock { Text = glyph, FontSize = 12, FlowDirection = FlowDirection.LeftToRight, Foreground = new SolidColorBrush(ThemeManager.Accent), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
             g.SetResourceReference(TextBlock.FontFamilyProperty, "Font.Icons");
             line.Children.Add(g);
             line.Children.Add(new TextBlock { Text = Loc.T(text), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 });
@@ -993,7 +995,8 @@ internal sealed class FinderWindow : Window
             b.MouseEnter += (_, _) => b.Background = InkBrush(0.1);
             b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
             b.MouseLeftButtonUp += (_, _) => NavigateTo(target);
-            if (_pathBar.Children.Count > 0) _pathBar.Children.Add(new TextBlock { Text = "›", Opacity = 0.45, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            if (_pathBar.Children.Count > 0)
+                _pathBar.Children.Add(new TextBlock { Text = _rightToLeft ? "‹" : "›", FlowDirection = FlowDirection.LeftToRight, Opacity = 0.45, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
             _pathBar.Children.Add(b);
         }
         if (_path == ThisPc) { Crumb("This PC", ThisPc, ""); return; }
