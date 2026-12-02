@@ -28,13 +28,13 @@ namespace PearUI.WindowControls;
 public sealed class WindowHookInjector : IDisposable
 {
     // The block PearUI publishes for the DLL. Mirrors PearBlock in native/PearHook/Shared.h: keep them in step.
-    private const string BlockName = @"Local\PearUI.WindowControls.v1";
+    private const string BlockName = @"Local\PearUI.WindowControls.v2";
     private const string RefreshMessage = "PearUI.WindowControls.Refresh";
     private const string LightsProp = "PearUI.Lights";
     private const string NewWindowProp = "PearUI.NewWindow";   // keep equal to the one in native/PearHook/PearHook.cpp (Attach)
     private const string AnimateMessage = "PearUI.WindowControls.Animate";   // PEAR_ANIMATE_MSG
-    private const string OverlayTitle = "PearUI Window Buttons v17";   // keep equal to PEAR_OVERLAY_TITLE in native/PearHook/Shared.h
-    private const int BlockSize = 1048, AnimThreadOffset = 1044, BlockVersion = 1, ExcludedChars = 512;
+    private const string OverlayTitle = "PearUI Window Buttons v18";   // keep equal to PEAR_OVERLAY_TITLE in native/PearHook/Shared.h
+    private const int BlockSize = 1048, AnimThreadOffset = 1044, BlockVersion = 2, ExcludedChars = 512;
     private const int WH_GETMESSAGE = 3;
 
     private readonly IntPtr _module;
@@ -155,7 +155,7 @@ public sealed class WindowHookInjector : IDisposable
         var chars = new char[ExcludedChars];
         list.CopyTo(0, chars, 0, list.Length);
         _block.WriteArray(20, chars, 0, ExcludedChars);
-        _block.Write(12, s.WindowControlsPosition == "Right" ? 1 : 0);
+        _block.Write(12, s.WindowControlsPosition switch { "Left" => 0, "Right" => 1, _ => 2 });
         _block.Write(8, 1);
 
         if (!_on)

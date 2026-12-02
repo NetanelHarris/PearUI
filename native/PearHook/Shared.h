@@ -3,7 +3,7 @@
 #include <windows.h>
 
 // A small block of settings that PearUI publishes as a named file mapping. The DLL (inside other apps) only reads it.
-#define PEAR_BLOCK_NAME   L"Local\\PearUI.WindowControls.v1"
+#define PEAR_BLOCK_NAME   L"Local\\PearUI.WindowControls.v2"
 // Posted to a hooked thread (PostThreadMessage) to make the DLL look at the block again: attach to new windows,
 // or let go of everything when the feature was switched off.
 #define PEAR_REFRESH_MSG  L"PearUI.WindowControls.Refresh"
@@ -17,16 +17,16 @@
 #define PEAR_ANIMATE_MSG  L"PearUI.WindowControls.Animate"
 // Title of every strip window. PearUI closes strips with another title: they belong to an older copy of the DLL that is still loaded
 // in an app (a loaded DLL cannot be replaced) and that would keep the app on the old behaviour. Change it when behaviour changes.
-#define PEAR_OVERLAY_TITLE L"PearUI Window Buttons v17"
+#define PEAR_OVERLAY_TITLE L"PearUI Window Buttons v18"
 
-#define PEAR_BLOCK_VERSION 1
+#define PEAR_BLOCK_VERSION 2
 
 struct PearBlock
 {
     DWORD   size;        // sizeof(PearBlock); a different size means a different version, so the DLL stays out
     DWORD   version;
     LONG    enabled;     // 0 = off: every overlay lets go
-    LONG    position;    // 0 = left, like macOS; 1 = right, in place of the Windows buttons
+    LONG    position;    // 0 = fixed left; 1 = fixed right; 2 = follow the window's caption buttons
     DWORD   ownerPid;    // PearUI's process: when it is gone the overlays hide themselves
     wchar_t excluded[512]; // ";name.exe;other.exe;" in lower case: apps the user wants left alone
     DWORD   animThread;  // PearUI's UI thread, receiver of PEAR_ANIMATE_MSG. 0 = no animation: the DLL acts itself

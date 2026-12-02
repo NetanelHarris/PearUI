@@ -78,13 +78,16 @@ struct Lights
     bool  active;      // the window is the one in use: from WM_NCACTIVATE, which says so before the foreground window changes
     BYTE  rememberedActive[3], rememberedInactive[3]; // the last good title-bar colour for each state (R, G, B)
     bool  haveActive, haveInactive;
-    int   extra;       // extra width (px) the strip has to the left while a window is being resized: the app's own buttons lag behind the frame
+    int   extra;       // extra width (px) extending towards the title bar while the app moves its own caption buttons
     int   minW;        // narrowest the window has been since it last settled (px)
     bool  noTransitions; // Windows' maximise/minimise animation is switched off for this window (see Reposition)
     int   barH;        // height (px) of the app's own title bar, measured from the screen; 0 = not measured yet
     bool  sysStripped; // WS_SYSMENU was taken off this window so Windows draws no buttons of its own (restored when we let go)
     int   kind;        // 0 = not decided, 1 = Windows draws the title bar buttons (we take them away), 2 = the app draws its own (we cover them)
-    int   btnW;        // width (px) of the strip over the app's own buttons when it is not the standard one; 0 = standard
+    bool  windowsFrame; // Explorer and Store frames have system caption cells inside custom title bars
+    int   captionSide; // -1 = left, 0 = unknown, 1 = right
+    int   captionW, captionH; // measured caption footprint, in screen pixels
+    int   btnW;        // cover width in DIPs; 0 = standard
     bool  steam;       // Steam's window (SDL_app): its own buttons are taller than the strip would measure, see SampleTitleBar
     bool  hold;        // a new Windows-app window: its strip stays hidden until Windows has hidden ("cloaked") the window, see Reposition
     bool  wasCloaked;  // the window has been cloaked since we first saw it
@@ -262,24 +265,54 @@ float SegDist(float px, float py, float ax, float ay, float bx, float by)
     return Sqrt(qx * qx + qy * qy);
 }
 
-// cover: the strip hides buttons the app draws itself (it has no Windows title bar to take the buttons from), so it is opaque.
-// Windows with a normal title bar lose their Windows buttons instead, and the strip is just the three dots over a clean bar.
-struct Layout { int w, h; float s; float firstX, cy; bool right, cover; };
+int CaptionSide(const Lights* L, float scale, RECT& bounds)
+{
+    bool mirrored = (GetWindowLongPtrW(L->owner, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
+    RECT window, buttons;
+    if (SUCCEEDED(DwmGetWindowAttribute(L->owner, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons))) &&
+        GetWindowRect(L->owner, &window) && buttons.right > buttons.left && buttons.left >= 0 &&
+        buttons.right <= window.right - window.left && buttons.top >= 0 && buttons.bottom > buttons.top &&
+        buttons.bottom <= 64 * scale && buttons.right - buttons.left < window.right - window.left)
+    {
+        int leftGap = buttons.left, rightGap = window.right - window.left - buttons.right;
+        if ((leftGap > 24 * scale && rightGap > 24 * scale) || leftGap == rightGap) return 0;
+        // DWM can return an unmirrored rectangle for WS_EX_LAYOUTRTL windows, even when the close button is visibly on the left.
+        if (mirrored && rightGap < leftGap)
+        {
+            buttons.right = window.right - window.left - leftGap;
+            buttons.left = rightGap;
+        }
+        bounds = { window.left + buttons.left, window.top + buttons.top, window.left + buttons.right, window.top + buttons.bottom };
+        return !mirrored && rightGap < leftGap ? 1 : -1;
+    }
+
+    // Keep the existing layout for custom LTR captions that report no system button geometry.
+    if (!mirrored) return 1;
+    return L->kind == 1 || L->windowsFrame ? -1 : 0;
+}
+
+// The strip covers custom-drawn buttons. A conventional title bar can have its buttons removed.
+struct Layout { int w, h; float s; float firstX, cy; bool right, cover, replace, available; };
 
 Layout LayoutFor(const Lights* L)
 {
     Layout m;
     m.s = (float)GetDpiForWindow(L->owner) / 96.0f;
-    m.right = g_block && g_block->position == 1;
-    // Until it has been looked at, a window without a title bar style is taken to draw its own buttons.
-    m.cover = m.right && (L->kind == 2 || (L->kind == 0 && (GetWindowLongPtrW(L->owner, GWL_STYLE) & WS_CAPTION) != WS_CAPTION));
-    if (m.right)
+    LONG position = g_block ? g_block->position : 2;
+    m.right = position == 1 || (position != 0 && L->captionSide > 0);
+    m.available = L->captionSide != 0 && (position != 1 || L->captionSide > 0);
+    m.replace = m.available && (position != 0 || L->captionSide < 0);
+    m.cover = m.replace && L->kind == 2;
+    if (m.right || m.cover)
     {
-        // The strip is as tall as the app's title bar, measured from the screen (about 22 to 40 DIPs).
         int full = (int)(RightH * m.s + 0.5f);
-        m.w = (m.cover && L->btnW > 0 ? L->btnW : (int)(RightW * m.s + 0.5f)) + (m.cover ? L->extra : 0);
-        m.h = (m.cover && L->barH > 0) ? L->barH : full;
-        m.firstX = m.w - (RightMargin + Dot * 3 + Gap * 2) * m.s;   // pushed to the right edge, where the Windows buttons were
+        int coverW = (int)((L->btnW > 0 ? L->btnW : RightW) * m.s + 0.5f);
+        bool useBounds = !m.right || L->windowsFrame;
+        if (useBounds && L->captionW > coverW) coverW = L->captionW;
+        m.w = m.cover ? coverW + L->extra : (int)(RightW * m.s + 0.5f);
+        m.h = (m.cover && m.right && L->barH > 0) ? L->barH : full;
+        if (m.cover && useBounds && L->captionH > m.h) m.h = L->captionH;
+        m.firstX = m.right ? m.w - (RightMargin + Dot * 3 + Gap * 2) * m.s : PadX * m.s;
     }
     else
     {
@@ -300,15 +333,16 @@ bool OwnerIsActive(HWND owner)
     return fg && (fg == owner || GetAncestor(fg, GA_ROOTOWNER) == owner);
 }
 
-// Reads the colour of the title bar just left of the strip, so the strip can hide the Windows buttons behind it.
+// Reads the colour of the title bar just inside the strip's inner edge.
 // Three points one above the other, so a single glyph or tab edge does not decide the colour: the two that agree win.
 // Returns true when the colour changed.
 // The same look also measures how tall the app's title bar is: going down the column, the bar ends where the colour changes (the
 // toolbar or page below it). The strip must not be taller than that, or it covers part of the app (Discord's bar is only ~22 DIPs).
-bool SampleTitleBar(Lights* L, int stripLeft, int stripTop, float s)
+bool SampleTitleBar(Lights* L, int innerEdge, int stripTop, float s, bool right)
 {
     if (L->extra) return false;   // the strip covers the place we would look at while it is wide: the next look is after it settles
-    int x = stripLeft - (int)(2 * s);
+    int inset = (int)(2 * s);
+    int x = innerEdge + (right ? -inset : inset);
     // Only read the screen where this window really is on top. The Alt+Tab switcher, a menu or another window in front of the title
     // bar would give us its colour (dimmed, blurred) instead, and the strip would keep it until the next change.
     POINT probe = { x, stripTop + (int)(8 * s) };
@@ -327,7 +361,7 @@ bool SampleTitleBar(Lights* L, int stripLeft, int stripTop, float s)
     if (startRow >= maxStart) return false;
 
     const int rows = (int)(60 * s + 0.5f);
-    const int width = (int)(56 * s) + 1;   // the column next to the strip and a few further left: one glyph or tab edge must not decide
+    const int width = (int)(56 * s) + 1;   // include columns farther into the title bar to avoid sampling a single glyph
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = width;
@@ -343,7 +377,7 @@ bool SampleTitleBar(Lights* L, int stripLeft, int stripTop, float s)
     if (bmp && bits)
     {
         HGDIOBJ old = SelectObject(mem, bmp);
-        ok = BitBlt(mem, 0, 0, width, rows, screen, x - (width - 1), stripTop, SRCCOPY) != FALSE;
+        ok = BitBlt(mem, 0, 0, width, rows, screen, right ? x - (width - 1) : x, stripTop, SRCCOPY) != FALSE;
         SelectObject(mem, old);
     }
     if (!ok)
@@ -354,7 +388,10 @@ bool SampleTitleBar(Lights* L, int stripLeft, int stripTop, float s)
         return false;
     }
     const BYTE* col = (const BYTE*)bits;   // BGRA, top to bottom
-    auto atc = [&](int c, int j) { j = j < 0 ? 0 : (j >= rows ? rows - 1 : j); return col + (j * width + c) * 4; };
+    auto atc = [&](int c, int j) {
+        j = j < 0 ? 0 : (j >= rows ? rows - 1 : j);
+        return col + (j * width + (right ? c : width - 1 - c)) * 4;
+    };
     auto at = [&](int j) { return atc(width - 1, j); };   // the column next to the strip: the title-bar colour comes from here
     auto delta = [&](const BYTE* a, const BYTE* b) {
         return (a[0] > b[0] ? a[0] - b[0] : b[0] - a[0]) + (a[1] > b[1] ? a[1] - b[1] : b[1] - a[1]) + (a[2] > b[2] ? a[2] - b[2] : b[2] - a[2]);
@@ -494,8 +531,7 @@ void Paint(Lights* L, int x, int y)
             }
     }
 
-    // Windows 11 rounds the window's corners. The strip that covers the Windows buttons reaches the top-right corner, so it has to be
-    // cut to the same curve, or a square corner sticks out. (Not for maximised windows, nor on Windows 10: they have no curve.)
+    // Match the window's rounded outer corner when the strip covers caption buttons.
     int pref = 0;
     if (m.cover && !IsZoomed(L->owner) && SUCCEEDED(DwmGetWindowAttribute(L->owner, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref))) && pref != 1)
     {
@@ -506,10 +542,11 @@ void Paint(Lights* L, int x, int y)
             {
                 if (i < 0) continue;
                 float dx = i + 0.5f - ccx, dy = j + 0.5f - ccy;
-                if (dx <= 0 || dy >= 0) continue;                     // only the top-right quarter is curved
+                if (dx <= 0 || dy >= 0) continue;
                 float cov = Clamp01(rad + 0.5f - Sqrt(dx * dx + dy * dy));
                 if (cov >= 1) continue;
-                BYTE* p = px + j * stride + i * 4;
+                int column = m.right ? i : m.w - 1 - i;
+                BYTE* p = px + j * stride + column * 4;
                 for (int c = 0; c < 4; ++c) p[c] = (BYTE)(p[c] * cov + 0.5f);
             }
     }
@@ -570,12 +607,12 @@ void Reposition(Lights* L, bool resample = false)
         if (GetMonitorInfoW(MonitorFromWindow(L->owner, MONITOR_DEFAULTTONEAREST), &mi))
         {
             if (fb.top < mi.rcWork.top) fb.top = mi.rcWork.top;
+            if (fb.left < mi.rcWork.left) fb.left = mi.rcWork.left;
             if (fb.right > mi.rcWork.right) fb.right = mi.rcWork.right;
         }
     }
 
-    // While the window is being resized, an app that draws its own buttons (a browser) puts them in the new place a moment late,
-    // so for a moment they show to the left of the strip. Make the strip as much wider as the window grew, until it settles.
+    // During a resize, custom captions can lag behind the frame. Extend the cover towards the interior until it settles.
     int curW = fb.right - fb.left;
     if (!L->minW || curW < L->minW) L->minW = curW;
     if (curW > L->minW)
@@ -591,37 +628,49 @@ void Reposition(Lights* L, bool resample = false)
     // draws the buttons in it. A browser or an Electron app removes that and draws its title bar and buttons inside its client area
     // (the style bits still say "title bar", so they cannot tell). So: how far below the top of the window does the client area start?
     // Decided once, before we change anything.
+    float scale = (float)GetDpiForWindow(L->owner) / 96.0f;
     if (!L->kind)
     {
         POINT origin = { 0, 0 };
         ClientToScreen(L->owner, &origin);
-        float sc0 = (float)GetDpiForWindow(L->owner) / 96.0f;
-        L->kind = (origin.y - fb.top) >= (int)(20 * sc0) ? 1 : 2;
+        wchar_t className[32] = {};
+        GetClassNameW(L->owner, className, 32);
+        bool appFrame = lstrcmpW(className, L"ApplicationFrameWindow") == 0;
+        L->windowsFrame = appFrame || lstrcmpW(className, L"CabinetWClass") == 0;
+        L->kind = !appFrame && (origin.y - fb.top) >= (int)(20 * scale) ? 1 : 2;
         // Steam squeezes its three window buttons (about 30 DIPs each) and puts its Big Picture button right next to them, so the
         // standard width would cover that button. Only Steam is narrower; every other app keeps the standard width.
-        wchar_t cls0[32];
-        if (L->kind == 2 && GetClassNameW(L->owner, cls0, 32) && lstrcmpW(cls0, L"SDL_app") == 0) { L->btnW = (int)(98 * sc0 + 0.5f); L->steam = true; }
+        if (L->kind == 2 && lstrcmpW(className, L"SDL_app") == 0) { L->btnW = 98; L->steam = true; }
         // File Explorer and Store apps have the buttons Windows draws itself: each one sits in a 46-wide cell with a faint background of its
         // own, so the strip has to cover all 3 x 46 or the edge of the first cell shows next to it. (Chromium apps have no such cells and
         // their toolbar buttons sit right against the three, so they keep the narrower standard strip.)
-        if (L->kind == 2 && GetClassNameW(L->owner, cls0, 32) && (lstrcmpW(cls0, L"CabinetWClass") == 0 || lstrcmpW(cls0, L"ApplicationFrameWindow") == 0))
-            L->btnW = (int)(140 * sc0 + 0.5f);
+        if (L->kind == 2 && L->windowsFrame) L->btnW = 140;
+    }
+
+    // Keep the measured side while WS_SYSMENU is removed, since DWM may then report no caption buttons.
+    if (!L->sysStripped)
+    {
+        RECT bounds = {};
+        L->captionSide = CaptionSide(L, scale, bounds);
+        L->captionW = bounds.right <= bounds.left ? 0 :
+            (L->captionSide > 0 ? fb.right - bounds.left : bounds.right - fb.left);
+        L->captionH = bounds.bottom > bounds.top ? bounds.bottom - fb.top - 1 : 0;
     }
 
     Layout m = LayoutFor(L);
     // Windows animates maximise and restore, and nothing tells us where the window is during it, so the strip that covers the
     // app's own buttons could only jump ahead of the window or stay behind (the Windows buttons showed for a moment). With the
     // animation off for this window, the window and the strip change place together. Only where the strip covers buttons.
-    if (m.right != L->noTransitions)
+    if (m.replace != L->noTransitions)
     {
-        BOOL off = m.right;
+        BOOL off = m.replace;
         DwmSetWindowAttribute(L->owner, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
-        L->noTransitions = m.right;
+        L->noTransitions = m.replace;
     }
     // A window with a normal title bar needs no cover: take the Windows buttons off it (what clearing WS_SYSMENU does) and the bar
     // stays clean, with only our three dots on it. Put them back when we let go or the layout changes.
     LONG_PTR st = GetWindowLongPtrW(L->owner, GWL_STYLE);
-    bool nativeBar = m.right && !m.cover;
+    bool nativeBar = m.replace && !m.cover;
     if (nativeBar && (st & WS_SYSMENU) && !L->sysStripped)
     {
         L->sysStripped = true;
@@ -635,12 +684,16 @@ void Reposition(Lights* L, bool resample = false)
         SetWindowPos(L->owner, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
-    int x, y;
-    if (m.right) { x = fb.right - m.w; y = fb.top + 1; }
-    else { x = fb.left + 1; y = fb.top; }
+    if (!m.available)
+    {
+        ShowWindow(L->overlay, SW_HIDE);
+        return;
+    }
+    int x = m.right ? fb.right - m.w : fb.left + (m.cover ? 0 : 1);
+    int y = fb.top + (m.replace ? 1 : 0);
     if (m.cover && (resample || m.right != L->right))
     {
-        SampleTitleBar(L, x + L->extra, y, m.s);
+        SampleTitleBar(L, m.right ? x : x + m.w, y, m.s, m.right);
         m = LayoutFor(L);   // the bar's height may have just been measured
     }
 
@@ -685,6 +738,9 @@ LRESULT CALLBACK OverlayProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     if (msg == WM_NCCREATE)
     {
         SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW*)l)->lpCreateParams);
+        // The strip paints and handles mouse coordinates in physical left-to-right order on either edge.
+        LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if (ex & WS_EX_LAYOUTRTL) SetWindowLongPtrW(h, GWL_EXSTYLE, ex & ~(LONG_PTR)WS_EX_LAYOUTRTL);
         return TRUE;
     }
     Lights* L = (Lights*)GetWindowLongPtrW(h, GWLP_USERDATA);
@@ -731,13 +787,16 @@ LRESULT CALLBACK OverlayProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     }
     case WM_TIMER:
         if (w == TimerResample) { KillTimer(h, TimerResample); L->extra = 0; L->minW = 0; Reposition(L, true); }
-        else if (w == TimerPoll && LayoutFor(L).cover && IsWindowVisible(h))
+        else if (w == TimerPoll)
         {
+            Layout m = LayoutFor(L);
+            if (!m.available && L->captionSide == 0 && !IsIconic(L->owner)) Reposition(L, true);
+            if (!m.cover || !IsWindowVisible(h)) return 0;
             // The title bar can change colour with no message to us (a browser tab with a dark page, a theme change): look now and
             // then, and lay the strip out again only when the colour or the bar's height really differ.
             RECT r;
             GetWindowRect(h, &r);
-            if (SampleTitleBar(L, r.left + L->extra, r.top, (float)GetDpiForWindow(L->owner) / 96.0f)) Reposition(L);
+            if (SampleTitleBar(L, m.right ? r.left : r.right, r.top, m.s, m.right)) Reposition(L);
         }
         return 0;
     }
@@ -795,7 +854,7 @@ LRESULT CALLBACK OwnerProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD
         Reposition(L);
         // The title bar now has other things behind it (a Mica title bar takes its colour from the wallpaper): sample it again
         // once the window stops moving.
-        if (L->overlay && L->right) SetTimer(L->overlay, TimerResample, 150, nullptr);
+        if (L->overlay && LayoutFor(L).cover) SetTimer(L->overlay, TimerResample, 150, nullptr);
         break;
     case WM_NCACTIVATE:
         // wParam says whether the window is becoming the active one. GetForegroundWindow() still names the old window at this

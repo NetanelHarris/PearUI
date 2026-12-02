@@ -13,15 +13,18 @@ namespace PearUI.WindowControls;
 public sealed class CaptionCoverWindow : OverlayWindow
 {
     /// <summary>Standard Windows 11 caption buttons: 3 × 46 DIP wide, ~32 DIP tall.</summary>
-    public const double CoverW = 140, CoverH = 31;
+    private const double CoverW = 140, CoverH = 31;
+    private const int CaptionButtonBounds = 5;
+    private const long LayoutRtl = 0x00400000;
 
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Win32.POINT p);
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr dc, int x, int y);
 
-    // The colour lives on a border, not on the window, so its top-right corner can be rounded like the window's own.
+    // The border rounds the outer corner to match the target window.
     private readonly System.Windows.Controls.Border _fill = new();
+    private Color _color;
 
     public CaptionCoverWindow()
     {
@@ -33,22 +36,56 @@ public sealed class CaptionCoverWindow : OverlayWindow
         Content = _fill;
     }
 
-    /// <summary>
-    /// Positions over the target's top-right corner and repaints with the sampled title-bar color. Returns false when the title bar
-    /// could not be read because something else is in front of it (the Alt+Tab switcher, a menu): try again shortly.
-    /// </summary>
-    public bool Cover(Win32.RECT frame, double scale, IntPtr target)
+    internal static bool? ButtonsOnRight(IntPtr target, double scale, out Win32.RECT bounds)
+    {
+        bounds = default;
+        bool mirrored = (Win32.GetWindowLongPtr(target, Win32.GWL_EXSTYLE).ToInt64() & LayoutRtl) != 0;
+        if (Win32.DwmGetWindowAttribute(target, CaptionButtonBounds, out Win32.RECT buttons, Marshal.SizeOf<Win32.RECT>()) == 0
+            && Win32.GetWindowRect(target, out var window)
+            && buttons.Width > 0 && buttons.Width < window.Width && buttons.Height > 0 && buttons.Top >= 0
+            && buttons.Left >= 0 && buttons.Right <= window.Width && buttons.Bottom <= 64 * scale)
+        {
+            int leftGap = buttons.Left, rightGap = window.Width - buttons.Right;
+            if (Math.Min(leftGap, rightGap) > 24 * scale || leftGap == rightGap) return null;
+            // DWM sometimes reports an unmirrored rectangle for a window with WS_EX_LAYOUTRTL.
+            if (mirrored && rightGap < leftGap)
+            {
+                buttons.Right = window.Width - leftGap;
+                buttons.Left = rightGap;
+            }
+            bounds = new Win32.RECT(window.Left + buttons.Left, window.Top + buttons.Top,
+                window.Left + buttons.Right, window.Top + buttons.Bottom);
+            return !mirrored && rightGap < leftGap;
+        }
+
+        // Custom LTR title bars such as Chromium's may provide no DWM bounds. Retain their right-hand layout.
+        if (!mirrored) return true;
+        // Windows-managed mirrored frames can report no bounds while their caption is hidden or being created.
+        if (Win32.GetClass(target) is "ApplicationFrameWindow" or "CabinetWClass") return false;
+        return null;
+    }
+
+    /// <summary>Positions over the target's caption buttons and repaints with the sampled title-bar color.</summary>
+    public bool Cover(Win32.RECT frame, double scale, IntPtr target, bool right, Win32.RECT bounds, bool resetColor)
     {
         int w = (int)Math.Ceiling(CoverW * scale), h = (int)Math.Ceiling(CoverH * scale);
-        int x = frame.Right - w - 1, y = frame.Top + 1;
+        int y = frame.Top + 1;
+        if (bounds.Width > 0 && (!right || Win32.GetClass(target) is "ApplicationFrameWindow" or "CabinetWClass"))
+        {
+            w = Math.Max(w, right ? frame.Right - bounds.Left : bounds.Right - frame.Left);
+            h = Math.Max(h, bounds.Bottom - y);
+        }
+        int x = right ? frame.Right - w : frame.Left;
 
-        // Sample the title bar just left of the buttons (outside the cover itself), but only where the window really is on top:
-        // the Alt+Tab switcher would hand us its dimmed, blurred colour, and the cover would keep it.
-        int sx = x - (int)(6 * scale), sy = y + (int)(4 * scale);
+        // Sample just inside the cover's inner edge, where the actual title bar is still visible.
+        int inset = (int)(6 * scale);
+        int sx = right ? x - inset : x + w + inset, sy = y + (int)(4 * scale);
         bool onTop = Win32.GetAncestor(WindowFromPoint(new Win32.POINT { X = sx, Y = sy }), 2 /*GA_ROOT*/) == target;
-        if (onTop && Sample(sx, sy) is Color color) _fill.Background = new SolidColorBrush(color);
-        // Windows 11 rounds a window's corners (not a maximised one's): the cover reaches the top-right corner, so it is rounded too.
-        _fill.CornerRadius = Win32.IsZoomed(target) ? new System.Windows.CornerRadius(0) : new System.Windows.CornerRadius(0, 8, 0, 0);
+        if (onTop && Sample(sx, sy) is Color color) _color = color;
+        else if (resetColor) _color = PearUI.Themes.ThemeManager.IsDark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243);
+        _fill.Background = new SolidColorBrush(_color);
+        double radius = Win32.IsZoomed(target) ? 0 : 8;
+        _fill.CornerRadius = new System.Windows.CornerRadius(right ? 0 : radius, right ? radius : 0, 0, 0);
         if (!IsVisible) Show();
         PlacePx(x, y, w, h);
         return onTop;

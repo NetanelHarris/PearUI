@@ -244,13 +244,14 @@ internal sealed class ActivityMonitorWindow : OverlayWindow
     private UIElement BuildTopBar()
     {
         var top = new Grid { Height = 56 };
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SettingsStore.Current.WindowControlsPosition == "Right" ? 180 : 230) });
+        bool lightsRight = SettingsStore.Current.WindowControlsPosition != "Left";
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(lightsRight ? 180 : 230) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
-        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SettingsStore.Current.WindowControlsPosition == "Right" ? 84 : 0) });   // room for the buttons on the right
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(lightsRight ? 84 : 0) });   // room for the buttons on the right
 
-        var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(SettingsStore.Current.WindowControlsPosition == "Right" ? 20 : 92, 0, 0, 0) };
+        var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(lightsRight ? 20 : 92, 0, 0, 0) };
         title.Children.Add(new TextBlock { Text = "Activity Monitor", FontWeight = FontWeights.SemiBold, FontSize = 14 });
         title.Children.Add(new TextBlock { Text = "All Processes", FontSize = 11.5, Opacity = 0.6 });
 

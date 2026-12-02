@@ -209,7 +209,7 @@ internal sealed class FinderWindow : Window
     private IntPtr _registered;   // the window's handle as given to WindowTracker
     private bool _maximized;
     private Rect _normalBounds;
-    private readonly bool _lightsRight = SettingsStore.Current.WindowControlsPosition == "Right";
+    private readonly bool _lightsRight = SettingsStore.Current.WindowControlsPosition != "Left";
     private readonly bool _rightToLeft = Loc.Current == "he";
 
     private bool InTrash => _path == TrashPath;

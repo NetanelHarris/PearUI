@@ -341,6 +341,7 @@ public partial class App : Application
         if (changed(x => x.WindowControlsEnabled) || changed(x => x.InjectWindowControls) || changed(x => x.WindowControlsPosition)
             || changed(x => string.Join(";", x.WindowControlsExcludedApps ?? new List<string>())))
             _hookInjector?.Apply();
+        if (!initial && changed(x => x.WindowControlsPosition)) _trafficLights?.Follow();
 
         _applied = Clone(s);
     }

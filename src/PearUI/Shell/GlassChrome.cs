@@ -28,7 +28,7 @@ internal static class GlassChrome
     {
         // The same side and order as the buttons PearUI puts on other apps' windows (Settings → General): on the right, green, yellow, red,
         // where the Windows buttons were; on the left, red, yellow, green, like a Mac.
-        bool right = SettingsStore.Current.WindowControlsPosition == "Right";
+        bool right = SettingsStore.Current.WindowControlsPosition != "Left";
         host.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         host.VerticalAlignment = VerticalAlignment.Top;
         host.Margin = right ? new Thickness(0, 19, 8, 0) : new Thickness(16, 19, 0, 0);

@@ -166,8 +166,8 @@ public class AppSettings
 
     // Windows
     public bool WindowControlsEnabled { get; set; } = true;
-    /// <summary>"Left" (macOS) or "Right" (in place of the Windows buttons, never covers app content).</summary>
-    public string WindowControlsPosition { get; set; } = "Right";
+    /// <summary>"Auto" follows the window's caption buttons. "Left" and "Right" request a fixed side.</summary>
+    public string WindowControlsPosition { get; set; } = "Auto";
     /// <summary>
     /// Draw the buttons from inside each app (a small DLL PearUI loads into ordinary apps), so every window has them, not only the
     /// active one. Needs <see cref="WindowControlsEnabled"/>. Games are never touched.
@@ -227,7 +227,7 @@ public static class SettingsStore
     }
 
     /// <summary>Bump when a default changes in a way that existing settings files must follow (see <see cref="Migrate"/>).</summary>
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
 
     /// <summary>
     /// A new default only reaches people who have no settings file yet: everyone upgrading keeps the value an older version saved.
@@ -255,6 +255,10 @@ public static class SettingsStore
             Current.DockEnabled = true;
             Current.HideTaskbar = true;
         }
+
+        // v3: the old "Right" setting meant replacing Windows' buttons. Follow them on mirrored windows too.
+        if (Current.SettingsVersion < 3 && Current.WindowControlsPosition == "Right")
+            Current.WindowControlsPosition = "Auto";
 
         Current.SettingsVersion = CurrentVersion;
         Save(raiseEvent: false);
