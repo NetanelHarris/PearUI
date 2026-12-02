@@ -85,6 +85,8 @@ struct Lights
     bool  sysStripped; // WS_SYSMENU was taken off this window so Windows draws no buttons of its own (restored when we let go)
     int   kind;        // 0 = not decided, 1 = Windows draws the title bar buttons (we take them away), 2 = the app draws its own (we cover them)
     bool  windowsFrame; // Explorer and Store frames have system caption cells inside custom title bars
+    bool  appFrame;    // ApplicationFrameWindow can report no system caption bounds
+    bool  probingCaption; // a window can re-enter its subclass while processing WM_NCHITTEST
     int   captionSide; // -1 = left, 0 = unknown, 1 = right
     int   captionW, captionH; // measured caption footprint, in screen pixels
     int   btnW;        // cover width in DIPs; 0 = standard
@@ -265,7 +267,7 @@ float SegDist(float px, float py, float ax, float ay, float bx, float by)
     return Sqrt(qx * qx + qy * qy);
 }
 
-int CaptionSide(const Lights* L, float scale, RECT& bounds)
+int ReportedCaptionSide(const Lights* L, float scale, RECT& bounds)
 {
     bool mirrored = (GetWindowLongPtrW(L->owner, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
     RECT window, buttons;
@@ -286,9 +288,54 @@ int CaptionSide(const Lights* L, float scale, RECT& bounds)
         return !mirrored && rightGap < leftGap ? 1 : -1;
     }
 
-    // Keep the existing layout for custom LTR captions that report no system button geometry.
+    // An app frame can mirror its caption without setting the flag on the top-level window.
+    if (L->appFrame) return mirrored ? -1 : 0;
     if (!mirrored) return 1;
     return L->kind == 1 || L->windowsFrame ? -1 : 0;
+}
+
+LRESULT CaptionHit(HWND owner, int x, int y)
+{
+    DWORD_PTR hit = 0;
+    return SendMessageTimeoutW(owner, WM_NCHITTEST, 0, MAKELPARAM(x, y), SMTO_BLOCK | SMTO_ABORTIFHUNG, 25, &hit)
+        ? (LRESULT)hit : HTERROR;
+}
+
+template <typename HitAt>
+int CaptionExtent(int inside, int outside, HitAt hitAt)
+{
+    while (outside - inside > 1)
+    {
+        int mid = inside + (outside - inside) / 2;
+        LRESULT hit = hitAt(mid);
+        if (hit == HTCLOSE || hit == HTMINBUTTON || hit == HTMAXBUTTON) inside = mid;
+        else outside = mid;
+    }
+    return outside;
+}
+
+int CaptionSide(const Lights* L, const RECT& frame, float scale, RECT& bounds)
+{
+    int reported = ReportedCaptionSide(L, scale, bounds);
+    int inset = (int)(23 * scale + 0.5f), row = (int)(17 * scale + 0.5f), y = frame.top + row;
+    bool left = CaptionHit(L->owner, frame.left + inset, y) == HTCLOSE;
+    bool right = CaptionHit(L->owner, frame.right - inset, y) == HTCLOSE;
+    if (left == right) return reported;
+
+    int side = right ? 1 : -1;
+    // An app may report default DWM bounds even though its actual caption is on the other edge.
+    if (reported != side || bounds.right <= bounds.left)
+    {
+        int edge = right ? frame.right : frame.left, direction = right ? -1 : 1;
+        int outer = edge + direction * inset;
+        int maxWidth = (frame.right - frame.left) / 2, limit = (int)(180 * scale);
+        int width = CaptionExtent(inset, maxWidth < limit ? maxWidth : limit,
+            [&](int distance) { return CaptionHit(L->owner, edge + direction * distance, y); });
+        int height = CaptionExtent(row, (int)(64 * scale),
+            [&](int distance) { return CaptionHit(L->owner, outer, frame.top + distance); });
+        bounds = { right ? edge - width : edge, frame.top, right ? edge : edge + width, frame.top + height };
+    }
+    return side;
 }
 
 // The strip covers custom-drawn buttons. A conventional title bar can have its buttons removed.
@@ -307,11 +354,10 @@ Layout LayoutFor(const Lights* L)
     {
         int full = (int)(RightH * m.s + 0.5f);
         int coverW = (int)((L->btnW > 0 ? L->btnW : RightW) * m.s + 0.5f);
-        bool useBounds = !m.right || L->windowsFrame;
-        if (useBounds && L->captionW > coverW) coverW = L->captionW;
+        if ((!m.right || L->windowsFrame) && L->captionW > coverW) coverW = L->captionW;
         m.w = m.cover ? coverW + L->extra : (int)(RightW * m.s + 0.5f);
         m.h = (m.cover && m.right && L->barH > 0) ? L->barH : full;
-        if (m.cover && useBounds && L->captionH > m.h) m.h = L->captionH;
+        if (m.cover && (!m.right || L->windowsFrame) && L->captionH > m.h) m.h = L->captionH;
         m.firstX = m.right ? m.w - (RightMargin + Dot * 3 + Gap * 2) * m.s : PadX * m.s;
     }
     else
@@ -564,7 +610,7 @@ void Paint(Lights* L, int x, int y)
 // Puts the strip where it belongs for the window's current place, or hides it.
 void Reposition(Lights* L, bool resample = false)
 {
-    if (!L->owner || !L->overlay) return;
+    if (!L->owner || !L->overlay || L->probingCaption) return;
     if (!Enabled() || !IsWindowVisible(L->owner) || IsIconic(L->owner) || !Qualifies(L->owner))
     {
         ShowWindow(L->overlay, SW_HIDE);
@@ -635,9 +681,9 @@ void Reposition(Lights* L, bool resample = false)
         ClientToScreen(L->owner, &origin);
         wchar_t className[32] = {};
         GetClassNameW(L->owner, className, 32);
-        bool appFrame = lstrcmpW(className, L"ApplicationFrameWindow") == 0;
-        L->windowsFrame = appFrame || lstrcmpW(className, L"CabinetWClass") == 0;
-        L->kind = !appFrame && (origin.y - fb.top) >= (int)(20 * scale) ? 1 : 2;
+        L->appFrame = lstrcmpW(className, L"ApplicationFrameWindow") == 0;
+        L->windowsFrame = L->appFrame || lstrcmpW(className, L"CabinetWClass") == 0;
+        L->kind = !L->appFrame && (origin.y - fb.top) >= (int)(20 * scale) ? 1 : 2;
         // Steam squeezes its three window buttons (about 30 DIPs each) and puts its Big Picture button right next to them, so the
         // standard width would cover that button. Only Steam is narrower; every other app keeps the standard width.
         if (L->kind == 2 && lstrcmpW(className, L"SDL_app") == 0) { L->btnW = 98; L->steam = true; }
@@ -651,7 +697,10 @@ void Reposition(Lights* L, bool resample = false)
     if (!L->sysStripped)
     {
         RECT bounds = {};
-        L->captionSide = CaptionSide(L, scale, bounds);
+        L->probingCaption = true;
+        L->captionSide = CaptionSide(L, fb, scale, bounds);
+        L->probingCaption = false;
+        if (!L->owner || !L->overlay) return;
         L->captionW = bounds.right <= bounds.left ? 0 :
             (L->captionSide > 0 ? fb.right - bounds.left : bounds.right - fb.left);
         L->captionH = bounds.bottom > bounds.top ? bounds.bottom - fb.top - 1 : 0;

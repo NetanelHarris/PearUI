@@ -191,7 +191,7 @@ public sealed class TrafficLightsWindow : OverlayWindow
         if (r.Width < 220 * s || r.Height < 80 * s) { HideOverlays(); return; }
 
         var settings = SettingsStore.Current;
-        bool? buttonsRight = CaptionCoverWindow.ButtonsOnRight(_target, s, out var bounds);
+        bool? buttonsRight = CaptionCoverWindow.ButtonsOnRight(_target, s, r, out var bounds);
         bool fixedLeft = settings.WindowControlsPosition == "Left";
         // An uncertain caption area or a fixed-right position across from the real buttons can hide app content.
         if (buttonsRight is not bool right || (settings.WindowControlsPosition == "Right" && !right))
@@ -217,8 +217,9 @@ public sealed class TrafficLightsWindow : OverlayWindow
         }
         _sampledFor = _target;
         if (!IsVisible) Show();
-        // Vertically centered in a standard ~32 DIP Windows title bar.
-        int y = r.Top + (int)Math.Round((32 - BarH) / 2 * s);
+        int y = r.Top;
+        if (bounds.Height > 0 && (_layout == Layout.Right) == right)
+            y = bounds.Top + (int)Math.Round((bounds.Height - BarH * s) / 2);
         int w = (int)Math.Ceiling(W * s);
         int x = _layout == Layout.Right ? r.Right - w - (int)(4 * s) : r.Left + 1;
         PlacePx(x, Math.Max(r.Top, y), w, (int)Math.Ceiling(BarH * s));

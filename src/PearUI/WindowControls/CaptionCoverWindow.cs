@@ -16,11 +16,16 @@ public sealed class CaptionCoverWindow : OverlayWindow
     private const double CoverW = 140, CoverH = 31;
     private const int CaptionButtonBounds = 5;
     private const long LayoutRtl = 0x00400000;
+    private const int HitMinimize = 8, HitMaximize = 9, HitClose = 20;
+    private const int NoHitResult = int.MinValue;
 
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Win32.POINT p);
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr dc, int x, int y);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern IntPtr SendMessageTimeout(IntPtr target, uint message, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
 
     // The border rounds the outer corner to match the target window.
     private readonly System.Windows.Controls.Border _fill = new();
@@ -36,7 +41,24 @@ public sealed class CaptionCoverWindow : OverlayWindow
         Content = _fill;
     }
 
-    internal static bool? ButtonsOnRight(IntPtr target, double scale, out Win32.RECT bounds)
+    internal static bool? ButtonsOnRight(IntPtr target, double scale, Win32.RECT frame, out Win32.RECT bounds)
+    {
+        bool? reportedSide = ReportedButtonsOnRight(target, scale, out bounds);
+        // Some custom title bars report the default DWM side or an empty rectangle. Ask the actual window
+        // at the close button on each edge before using the reported geometry.
+        int inset = (int)Math.Round(23 * scale), y = frame.Top + (int)Math.Round(17 * scale);
+        int leftHit = CaptionHit(target, frame.Left + inset, y);
+        int rightHit = leftHit == NoHitResult ? NoHitResult : CaptionHit(target, frame.Right - inset, y);
+        if (rightHit == NoHitResult || (leftHit == HitClose && rightHit == HitClose)) return reportedSide;
+        if (leftHit != HitClose && rightHit != HitClose) return reportedSide;
+
+        bool right = rightHit == HitClose;
+        if (reportedSide != right || bounds.Width == 0)
+            bounds = MeasureButtons(target, frame, scale, right, inset, y);
+        return right;
+    }
+
+    private static bool? ReportedButtonsOnRight(IntPtr target, double scale, out Win32.RECT bounds)
     {
         bounds = default;
         bool mirrored = (Win32.GetWindowLongPtr(target, Win32.GWL_EXSTYLE).ToInt64() & LayoutRtl) != 0;
@@ -58,11 +80,45 @@ public sealed class CaptionCoverWindow : OverlayWindow
             return !mirrored && rightGap < leftGap;
         }
 
-        // Custom LTR title bars such as Chromium's may provide no DWM bounds. Retain their right-hand layout.
+        string windowClass = Win32.GetClass(target);
+        // App frames can create their own mirrored title bar without mirroring the top-level window.
+        if (windowClass == "ApplicationFrameWindow") return mirrored ? false : null;
         if (!mirrored) return true;
-        // Windows-managed mirrored frames can report no bounds while their caption is hidden or being created.
-        if (Win32.GetClass(target) is "ApplicationFrameWindow" or "CabinetWClass") return false;
+        if (windowClass == "CabinetWClass") return false;
         return null;
+    }
+
+    private static int CaptionHit(IntPtr target, int x, int y)
+    {
+        var point = new IntPtr((y << 16) | (x & 0xffff));
+        return SendMessageTimeout(target, 0x0084 /* WM_NCHITTEST */, IntPtr.Zero, point, 3, 25, out var hit) == IntPtr.Zero
+            ? NoHitResult : hit.ToInt32();
+    }
+
+    private static Win32.RECT MeasureButtons(IntPtr target, Win32.RECT frame, double scale, bool right, int inset, int y)
+    {
+        int edge = right ? frame.Right : frame.Left;
+        int direction = right ? -1 : 1;
+        int outer = edge + direction * inset;
+        int width = CaptionExtent(inset, Math.Min(frame.Width / 2, (int)(180 * scale)),
+            distance => CaptionHit(target, edge + direction * distance, y));
+        int height = CaptionExtent(y - frame.Top, (int)(64 * scale),
+            distance => CaptionHit(target, outer, frame.Top + distance));
+        return width == 0 || height == 0 ? default : new Win32.RECT(
+            right ? edge - width : edge, frame.Top, right ? edge : edge + width, frame.Top + height);
+    }
+
+    private static int CaptionExtent(int inside, int outside, Func<int, int> hitAt)
+    {
+        while (outside - inside > 1)
+        {
+            int mid = inside + (outside - inside) / 2;
+            int hit = hitAt(mid);
+            if (hit == NoHitResult) return 0;
+            if (hit is HitClose or HitMaximize or HitMinimize) inside = mid;
+            else outside = mid;
+        }
+        return outside;
     }
 
     /// <summary>Positions over the target's caption buttons and repaints with the sampled title-bar color.</summary>
@@ -70,9 +126,10 @@ public sealed class CaptionCoverWindow : OverlayWindow
     {
         int w = (int)Math.Ceiling(CoverW * scale), h = (int)Math.Ceiling(CoverH * scale);
         int y = frame.Top + 1;
-        if (bounds.Width > 0 && (!right || Win32.GetClass(target) is "ApplicationFrameWindow" or "CabinetWClass"))
+        if (bounds.Width > 0)
         {
-            w = Math.Max(w, right ? frame.Right - bounds.Left : bounds.Right - frame.Left);
+            if (!right || Win32.GetClass(target) is "ApplicationFrameWindow" or "CabinetWClass")
+                w = Math.Max(w, right ? frame.Right - bounds.Left : bounds.Right - frame.Left);
             h = Math.Max(h, bounds.Bottom - y);
         }
         int x = right ? frame.Right - w : frame.Left;

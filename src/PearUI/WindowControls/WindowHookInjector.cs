@@ -33,7 +33,7 @@ public sealed class WindowHookInjector : IDisposable
     private const string LightsProp = "PearUI.Lights";
     private const string NewWindowProp = "PearUI.NewWindow";   // keep equal to the one in native/PearHook/PearHook.cpp (Attach)
     private const string AnimateMessage = "PearUI.WindowControls.Animate";   // PEAR_ANIMATE_MSG
-    private const string OverlayTitle = "PearUI Window Buttons v18";   // keep equal to PEAR_OVERLAY_TITLE in native/PearHook/Shared.h
+    private const string OverlayTitle = "PearUI Window Buttons v19";   // keep equal to PEAR_OVERLAY_TITLE in native/PearHook/Shared.h
     private const int BlockSize = 1048, AnimThreadOffset = 1044, BlockVersion = 2, ExcludedChars = 512;
     private const int WH_GETMESSAGE = 3;
 
